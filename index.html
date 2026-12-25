@@ -6,7 +6,7 @@ Loading Axolotl Games from axolotl-games.apk
     Template Version : 0.9.3
     Python  : 3.12
     CDN URL : https://pygame-web.github.io/cdn/0.9.3/
-    Screen  : 1080x776
+    Screen  : 1280x720
     Title   : Axolotl Games
     Folder  : axolotl-games
     Authors : pgw
@@ -156,9 +156,9 @@ config = {
     cdn : "https://pygame-web.github.io/cdn/0.9.3/",
     autorun : 0,
     PYBUILD : "3.12",
-    fb_ar   :  1080 / 776,
-    fb_width : "1080",
-    fb_height : "776"
+    fb_ar   :  1280 / 720,
+    fb_width : "1280",
+    fb_height : "720"
 }
 
 function show_infobox() {
@@ -181,8 +181,7 @@ function show_infobox() {
     <title>Axolotl Games</title>
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="viewport" content="height=device-height, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes"/>
 
@@ -242,6 +241,13 @@ function show_infobox() {
             font-family: arial;
             margin: 0;
             padding: none;
+            position: fixed; /* stops phones scrolling, zooming or selecting text */
+            inset: 0;
+            overflow: hidden;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
             background-color: #081026;
         }
 
@@ -309,8 +315,8 @@ height="1px"
     </canvas>
 
     <canvas class="emscripten" id="canvas3d"
-width="1080px"
-height="776px"
+width="1280px"
+height="720px"
     oncontextmenu="event.preventDefault()" tabindex=1 hidden>
     </canvas>
 
