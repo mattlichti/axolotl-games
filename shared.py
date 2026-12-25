@@ -1,5 +1,6 @@
 """Settings, window helpers and art shared by the menu and the games."""
 import math
+import platform
 import random
 import sys
 from pathlib import Path
@@ -32,6 +33,7 @@ ASLEEP, AWAKE, HAPPY = "asleep", "awake", "happy"
 
 class Settings:
     christmas = False
+    touch = False  # Whether the player is using a touch screen
 
 
 settings = Settings()
@@ -39,6 +41,26 @@ settings = Settings()
 
 def load_font(size):
     return pygame.font.Font(str(FONT_FILE), size)
+
+
+def viewport():
+    """The size of the browser page."""
+    return platform.window.innerWidth, platform.window.innerHeight
+
+
+def is_portrait():
+    """Whether to lay scenes out for a tall screen, such as a phone's."""
+    if not WEB:
+        return False
+    width, height = viewport()
+    return height > width
+
+
+def hits(rect, point, extra):
+    """Whether a click is on a button, allowing some extra space for fingers."""
+    if settings.touch:
+        rect = rect.inflate(extra, extra)
+    return rect.collidepoint(point)
 
 
 def mix(a, b, t):
@@ -66,7 +88,10 @@ def show_scene(scene):
     rect, _ = fit(window.get_size(), scene.get_size())
     if rect.size != scene.get_size():
         scene = pygame.transform.smoothscale(scene, rect.size)
-    window.fill((8, 16, 38))
+    width, height = window.get_size()
+    for bar in ((0, 0, width, rect.top), (0, rect.bottom, width, height - rect.bottom),
+                (0, 0, rect.left, height), (rect.right, 0, width - rect.right, height)):
+        window.fill((8, 16, 38), bar)
     window.blit(scene, rect)
     pygame.display.flip()
 

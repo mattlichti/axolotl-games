@@ -9,8 +9,8 @@ from pinball.table import (ARCH_RADIUS, ARCH_X, ARCH_Y, BALL_RADIUS, BUMPER_RADI
                            RIGHT, SLING, START_BALLS, TARGETS, WALL_RADIUS, WIDTH, WORD, Flipper,
                            Table, make_walls, mirror)
 from shared import (ASLEEP, AWAKE, HAPPY, HAT_RED, INK, PAD, PAD_DARK, SKINS, WHITE, Snow,
-                    draw_face, draw_flipper, draw_lights, draw_menu_button, load_font, make_sprite,
-                    mix, settings, to_scene)
+                    draw_face, draw_flipper, draw_lights, draw_menu_button, hits, load_font,
+                    make_sprite, mix, settings, to_scene)
 
 HUD_HEIGHT = 56
 SIZE = (WIDTH, HEIGHT + HUD_HEIGHT)
@@ -31,6 +31,8 @@ AWAKE_TIME = 0.8  # How long a bumper axolotl stays awake after a hit
 FLASH_TIME = 0.15
 POPUP_TIME = 0.8
 MESSAGE_TIME = 2.0
+RESTART_WAIT = 1.0  # Ignore taps just after losing, as they were meant for the flippers
+NUDGE_SWIPE = 90
 
 LEFT_KEYS = (pygame.K_LEFT, pygame.K_a, pygame.K_z, pygame.K_LSHIFT)
 RIGHT_KEYS = (pygame.K_RIGHT, pygame.K_d, pygame.K_SLASH, pygame.K_RSHIFT)
@@ -148,13 +150,15 @@ class Game:
     def restart(self):
         self.table = Table()
         self.held = set()
+        self.touches = {}  # Each finger's starting height, and "left", "right" or "plunger"
+        self.over_at = None
         self.hits = {}  # When each bumper or slingshot was last hit
         self.popups = []  # (text, position, time)
         self.message, self.message_at = "", -MESSAGE_TIME
         self.shaken_at = -1.0
 
-    def handle_click(self, pos):
-        if MENU_BUTTON.collidepoint(to_scene(pos, SIZE)):
+    def handle_click(self, point):
+        if hits(MENU_BUTTON, point, 32):
             self.next_scene = "Menu"
 
     def handle_key(self, key):
@@ -182,17 +186,43 @@ class Game:
         elif event.type == pygame.WINDOWFOCUSLOST:
             self.release_all()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            self.handle_click(event.pos)
+            self.handle_click(to_scene(event.pos, SIZE))
+
+    def handle_touch(self, kind, finger, point):
+        """Each half of the screen is a flipper, or the plunger if a ball is waiting."""
+        if kind == pygame.FINGERDOWN:
+            self.handle_click(point)
+            if self.table.over:
+                if self.now - self.over_at > RESTART_WAIT:
+                    self.restart()
+            elif self.table.waiting_ball:
+                self.touches[finger] = (point[1], "plunger")
+                self.table.press_plunger()
+            else:
+                self.touches[finger] = (point[1], "left" if point[0] < WIDTH / 2 else "right")
+        elif finger in self.touches:
+            start, control = self.touches[finger]
+            if kind == pygame.FINGERUP:
+                del self.touches[finger]
+                if control == "plunger":
+                    self.table.release_plunger()
+            elif control != "plunger" and start - point[1] > NUDGE_SWIPE:
+                self.table.nudge()
+                self.touches[finger] = (-math.inf, control)  # Only nudge once a swipe
+        self.move_flippers()
 
     def release_all(self):
         """Let go of everything, as key releases are missed while unfocused."""
         self.held.clear()
+        self.touches.clear()
         self.move_flippers()
         self.table.release_plunger()
 
     def move_flippers(self):
-        for flipper, keys in zip(self.table.flippers, (LEFT_KEYS, RIGHT_KEYS)):
-            flipper.held = not self.held.isdisjoint(keys)
+        touched = {control for _, control in self.touches.values()}
+        for flipper, keys, side in zip(self.table.flippers, (LEFT_KEYS, RIGHT_KEYS),
+                                       ("left", "right")):
+            flipper.held = not self.held.isdisjoint(keys) or side in touched
 
     def say(self, message):
         self.message, self.message_at = message, self.now
@@ -202,6 +232,8 @@ class Game:
         if self.snow:
             self.snow.update(dt)
         self.table.update(dt)
+        if self.table.over and self.over_at is None:
+            self.over_at = self.now
         for kind, index, points, position in self.table.events:
             self.hits[kind, index] = self.now
             if kind == "word":
@@ -297,12 +329,15 @@ class Game:
         if self.now - self.message_at < MESSAGE_TIME:
             self.draw_text(self.field, self.message, font, GOLD, center=(MIDDLE, 380))
         elif table.waiting_ball and not table.charging:
-            self.draw_text(self.field, "Hold Space, then let go", small_font, WHITE,
-                           center=(MIDDLE, 380))
+            launch, flip, nudge = (
+                ("Hold, then let go", "Tap either side: flippers", "Swipe up: nudge")
+                if settings.touch else
+                ("Hold Space, then let go", "Left and right arrows: flippers", "Up arrow: nudge"))
+            self.draw_text(self.field, launch, small_font, WHITE, center=(MIDDLE, 380))
             if table.score == 0:
-                self.draw_text(self.field, "Left and right arrows: flippers", small_font,
-                               TITLE_COLOR, center=(MIDDLE, 500))
-                self.draw_text(self.field, "Up arrow: nudge", small_font, TITLE_COLOR,
+                self.draw_text(self.field, flip, small_font, TITLE_COLOR,
+                               center=(MIDDLE, 500))
+                self.draw_text(self.field, nudge, small_font, TITLE_COLOR,
                                center=(MIDDLE, 526))
 
     def draw_hud(self):
@@ -323,7 +358,8 @@ class Game:
         pygame.draw.rect(panel, (*NAVY, 235), panel.get_rect(), border_radius=24)
         self.draw_text(panel, "Game over", big_font, TITLE_COLOR, center=(190, 52))
         self.draw_text(panel, f"Score  {self.table.score:,}", font, WHITE, center=(190, 108))
-        self.draw_text(panel, "Press Space to play again", small_font, WHITE, center=(190, 152))
+        again = "Tap to play again" if settings.touch else "Press Space to play again"
+        self.draw_text(panel, again, small_font, WHITE, center=(190, 152))
         self.screen.blit(panel, panel.get_rect(center=(MIDDLE, HUD_HEIGHT + 460)))
 
     def draw(self):

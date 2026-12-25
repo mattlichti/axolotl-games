@@ -11,7 +11,7 @@ cp -R main.py menu.py shared.py fonts snake minesweeper pinball "$app"
 find "$app" -name 'test_*.py' -delete
 find "$app" -name __pycache__ -prune -exec rm -r {} +
 
-uvx pygbag@0.9.3 --build --ume_block 0 --width 1080 --height 776 \
+uvx pygbag@0.9.3 --build --ume_block 0 \
     --title "Axolotl Games" --template web/page.tmpl "$app"
 
 mkdir -p build/site

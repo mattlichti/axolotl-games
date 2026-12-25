@@ -6,8 +6,8 @@ import pygame
 
 from minesweeper.board import LOST, PLAYING, WON, Board
 from shared import (ASLEEP, AWAKE, HAPPY, INK, PAD_DARK, PRESENT_COLORS, SKINS, WHITE, Snow,
-                    draw_face, draw_lights, draw_menu_button, draw_pad, draw_present, load_font,
-                    make_sprite, mix, settings, to_scene)
+                    draw_face, draw_lights, draw_menu_button, draw_pad, draw_present, hits,
+                    is_portrait, load_font, make_sprite, mix, settings, to_scene)
 
 HUD_HEIGHT = 104
 MENU_BUTTON = pygame.Rect(14, 70, 76, 26)
@@ -26,6 +26,7 @@ NUMBER_COLORS = [None, (150, 220, 255), (150, 240, 160), (255, 150, 150), (214, 
 
 PAD_FRAMES = 8  # Steps in the animation of a lily pad shrinking away
 PAD_TIME = 0.16
+HOLD_TIME = 0.35  # How long to hold a finger on a pad to flag it
 RIPPLE = 0.035  # Animation delay per cell of distance from the click
 
 font = load_font(24)
@@ -128,6 +129,7 @@ class Game:
     def __init__(self):
         self.now = 0.0
         self.next_scene = None
+        self.touch = None  # (position, time) of a finger that might be tapping
         self.buttons = {mood: make_sprite(60, SKINS[0]["dark"],
                                           lambda s, size: draw_face(s, size, SKINS[0], mood))
                         for mood in (ASLEEP, AWAKE, HAPPY)}
@@ -136,6 +138,8 @@ class Game:
     def set_level(self, level):
         self.level = level
         self.columns, self.rows, self.count, self.cell = LEVELS[level]
+        if is_portrait():
+            self.columns, self.rows = sorted((self.columns, self.rows))
         self.size = (self.columns * self.cell, self.rows * self.cell + HUD_HEIGHT)
         self.screen = pygame.Surface(self.size)
         self.sprites = Sprites(self.columns, self.rows, self.cell)
@@ -171,16 +175,15 @@ class Game:
             for axolotl in self.board.axolotls:
                 self.woken_at[axolotl] = self.now + math.dist(cell, axolotl) * RIPPLE * 3
 
-    def handle_click(self, pos, flagging):
-        point = self.to_scene(pos)
-        if MENU_BUTTON.collidepoint(point):
+    def handle_click(self, point, flagging):
+        if hits(MENU_BUTTON, point, 10):
             self.next_scene = "Menu"
             return
         if self.face_rect.collidepoint(point):
             self.restart()
             return
         for name, rect in self.tabs.items():
-            if rect.collidepoint(point):
+            if hits(rect, point, 10):
                 self.set_level(name)
                 return
         cell = self.cell_at(point)
@@ -208,10 +211,30 @@ class Game:
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
             # Ctrl-click also flags, for Mac trackpads
             flagging = event.button == 3 or pygame.key.get_mods() & pygame.KMOD_CTRL
-            self.handle_click(event.pos, flagging)
+            self.handle_click(self.to_scene(event.pos), flagging)
+
+    def handle_touch(self, kind, finger, point):
+        """Tap to reveal, or hold to flag."""
+        if kind == pygame.FINGERDOWN:
+            self.touch = (point, self.now)
+        elif self.touch and kind == pygame.FINGERMOTION:
+            if math.dist(point, self.touch[0]) > self.cell * 0.6:
+                self.touch = None
+        elif self.touch and kind == pygame.FINGERUP:
+            start, _ = self.touch
+            self.touch = None
+            self.handle_click(start, flagging=False)
+
+    def check_hold(self):
+        if self.touch and self.now - self.touch[1] >= HOLD_TIME:
+            cell = self.cell_at(self.touch[0])
+            if cell:
+                self.touch = None
+                self.board.toggle_flag(cell)
 
     def update(self, dt):
         self.now += dt
+        self.check_hold()
         if self.snow:
             self.snow.update(dt)
         if self.board.started and self.board.state == PLAYING:
@@ -269,6 +292,8 @@ class Game:
         self.draw_text("axolotls left", small_font, TITLE_COLOR, midleft=(20, 52))
         self.draw_text(str(min(999, int(self.elapsed))), font, WHITE, midright=(width - 20, 28))
         message = {PLAYING: "seconds", WON: "Sweet dreams!", LOST: "You woke them!"}
+        if settings.touch and not self.board.started:
+            message[PLAYING] = "Hold to flag"
         self.draw_text(message[self.board.state], small_font, TITLE_COLOR,
                        midright=(width - 20, 52))
         mood = {PLAYING: ASLEEP, WON: HAPPY, LOST: AWAKE}[self.board.state]
@@ -283,7 +308,10 @@ class Game:
         self.screen.blit(self.sprites.background, (0, HUD_HEIGHT))
         hovered = None
         if self.board.state == PLAYING:
-            hovered = self.cell_at(self.to_scene(pygame.mouse.get_pos()))
+            if not settings.touch:
+                hovered = self.cell_at(self.to_scene(pygame.mouse.get_pos()))
+            elif self.touch:
+                hovered = self.cell_at(self.touch[0])
         for cell in self.board.cells:
             self.draw_cell(cell, cell == hovered)
         if self.snow:

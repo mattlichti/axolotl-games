@@ -2,7 +2,7 @@
 
 Small axolotl-themed arcade games made with pygame: Snake, Minesweeper and Pinball.
 
-**[Play in your browser](https://ds.mattlichti.com/axolotl-games/)** (you'll need a keyboard)
+**[Play in your browser](https://ds.mattlichti.com/axolotl-games/)** on a computer, tablet or phone
 
 ## Run on your computer
 

@@ -5,7 +5,7 @@ import random
 import pygame
 
 from shared import (HAT_RED, PRESENT_COLORS, WEB, Snow, draw_lights, draw_menu_button,
-                    draw_present, load_font, make_sprite, settings, to_scene)
+                    draw_present, hits, load_font, make_sprite, settings, to_scene)
 
 # Layout. The scene is drawn at SS times the window size, then scaled down for
 # smooth edges.
@@ -23,6 +23,7 @@ START_LIVES = 3
 WORM_COUNT = 3  # Worms on the board at a time
 TAIL = 1.5  # Decorative tail length in cells, beyond the last solid segment
 RESPAWN_PAUSE = 0.7
+SWIPE = 26  # How far a finger moves to turn the axolotl
 HEAD_SCALE = 1.28
 
 # The axolotl starts each life heading right. Levels with obstacles near the
@@ -69,7 +70,7 @@ CHRISTMAS_THEMES = [  # Wintry nights, with pine trees and presents
     ((56, 56, 122), (16, 18, 62), (92, 84, 128), (110, 210, 180)),
 ]
 
-screen = pygame.Surface((BOARD, BOARD + HUD_HEIGHT))
+screen = None  # Made by Game, once there is a window whose pixel format it can match
 font = load_font(24)
 small_font = load_font(17)
 big_font = load_font(76)
@@ -281,7 +282,6 @@ def make_bubble(radius):
     return sprite
 
 
-LIGHT = make_light()
 BUBBLES = {radius: make_bubble(radius) for radius in range(4, 17)}
 
 
@@ -627,8 +627,9 @@ def draw_hud(score, level, level_score, lives):
 
 def draw_panel(title, title_color, lines):
     """Dim the board and show a title with lines of text."""
-    dim = pygame.Surface((BOARD, BOARD), pygame.SRCALPHA)
-    dim.fill((6, 16, 46, 60))
+    dim = pygame.Surface((BOARD, BOARD))  # Much faster to blend than one with SRCALPHA
+    dim.fill((6, 16, 46))
+    dim.set_alpha(60)
     screen.blit(dim, (0, HUD_HEIGHT))
     # Sits above the axolotl, which waits in the middle or lower down
     y = HUD_HEIGHT + BOARD * 0.24
@@ -637,24 +638,36 @@ def draw_panel(title, title_color, lines):
         draw_text(line, font, WHITE, (BOARD // 2, y + 62 + i * 32))
 
 
+def option_rect(index):
+    """Where an option's row goes. Rows are taller on touch screens."""
+    spacing, height = (52, 46) if settings.touch else (38, 36)
+    rect = pygame.Rect(0, 0, 340, height)
+    rect.center = (BOARD // 2, HUD_HEIGHT + BOARD * 0.24 + 66 + index * spacing)
+    return rect
+
+
 def draw_menu(options, choices, selected):
     """Show the title screen, with a row for each option."""
     draw_panel("Axolotl", TITLE_COLOR, [])
     middle = BOARD // 2
     for i, name in enumerate(options):
-        y = HUD_HEIGHT + BOARD * 0.24 + 66 + i * 38
-        if i == selected:
-            pygame.draw.rect(screen, (24, 48, 96), (middle - 170, y - 18, 340, 36),
-                             border_radius=18)
+        row = option_rect(i)
+        y = row.centery
+        if i == selected or settings.touch:
+            pygame.draw.rect(screen, (24, 48, 96), row, border_radius=row.height // 2)
             for side in (-1, 1):
                 x = middle + 60 + side * 86
                 pygame.draw.polygon(screen, ACCENT, [(x + side * 9, y), (x, y - 8), (x, y + 8)])
         draw_text(name, font, WHITE, (middle - 105, y))
         draw_text(choices[name], font, TITLE_COLOR, (middle + 60, y))
-    draw_text("Arrow keys to choose", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68))
-    draw_text("Space to start", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68 + 34))
-    if not WEB:
-        draw_text("F for full screen", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68 + 68))
+    if settings.touch:
+        lines = ["Tap to start", "Swipe to steer"]
+    else:
+        lines = ["Arrow keys to choose", "Space to start"]
+        if not WEB:
+            lines.append("F for full screen")
+    for i, line in enumerate(lines):
+        draw_text(line, font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68 + i * 34))
 
 
 # --- Game --------------------------------------------------------------------
@@ -664,8 +677,12 @@ class Game:
     OPTIONS = {"Speed": list(START_SPEEDS), "Color": list(SKINS)}
 
     def __init__(self):
-        self.screen = screen
+        global screen
+        screen = self.screen = pygame.Surface((BOARD, BOARD + HUD_HEIGHT))
+        self.light = make_light()
         self.next_scene = None
+        self.touch_start = None  # Where the current swipe started
+        self.swiped = False
         self.choices = {"Speed": "Medium", "Color": "Pink"}
         self.selected = 0
         self.canvas = pygame.Surface((BOARD * SS, BOARD * SS))
@@ -780,6 +797,42 @@ class Game:
             if MENU_BUTTON.collidepoint(to_scene(event.pos, screen.get_size())):
                 self.next_scene = "Menu"
 
+    def handle_touch(self, kind, finger, point):
+        if kind == pygame.FINGERDOWN:
+            self.touch_start = point
+            self.swiped = False
+        elif self.touch_start is None:
+            return
+        elif kind == pygame.FINGERMOTION:
+            dx, dy = point[0] - self.touch_start[0], point[1] - self.touch_start[1]
+            # While playing, one touch can make several turns
+            if max(abs(dx), abs(dy)) < SWIPE or (self.swiped and self.waiting):
+                return
+            if abs(dx) > abs(dy):
+                self.handle_key(pygame.K_RIGHT if dx > 0 else pygame.K_LEFT)
+            else:
+                self.handle_key(pygame.K_DOWN if dy > 0 else pygame.K_UP)
+            self.touch_start = point
+            self.swiped = True
+        elif kind == pygame.FINGERUP:
+            self.touch_start = None
+            if not self.swiped:
+                self.handle_tap(point)
+
+    def handle_tap(self, point):
+        if hits(MENU_BUTTON, point, 32):
+            self.next_scene = "Menu"
+            return
+        if self.in_menu:
+            for i in range(len(self.OPTIONS)):
+                if option_rect(i).collidepoint(point):
+                    self.selected = i
+                    on_left_arrow = BOARD // 2 - 60 < point[0] < BOARD // 2 + 10
+                    self.navigate_menu((-1 if on_left_arrow else 1, 0))
+                    return
+        if self.waiting or self.game_over:
+            self.handle_key(pygame.K_SPACE)
+
     def update(self, dt):
         self.now += dt
         self.shake = max(0, self.shake - dt)
@@ -804,11 +857,13 @@ class Game:
         body = None
         if self.pause <= 0 or int(self.pause * 12) % 2 == 0:
             body = self.axolotl.spine(min(1, self.progress), self.now)
-        circles = [(*to_pixels(food), C) for food in self.foods]
-        circles += [(bubble.x, bubble.y, 20) for bubble in self.bubbles]
+        circles = []
         if body:
             circles += [(x, y, C) for x, y, *_ in body[0][::5]]
             circles.append((*body[0][0][:2], C * 1.4))  # The head, with its gills
+        axolotl_areas = areas_around(circles)
+        circles += [(*to_pixels(food), C) for food in self.foods]
+        circles += [(bubble.x, bubble.y, 20) for bubble in self.bubbles]
         areas = areas_around(circles)
 
         for area in areas:
@@ -817,7 +872,7 @@ class Game:
             draw_worm(self.canvas, food, self.now)
         if body:
             nearest = min(self.foods, key=lambda food: math.dist(food, self.axolotl.trail[0]))
-            self.axolotl.draw(self.canvas, self.shadow, areas, body, self.now, nearest)
+            self.axolotl.draw(self.canvas, self.shadow, axolotl_areas, body, self.now, nearest)
         for bubble in self.bubbles:
             bubble.draw(self.canvas)
 
@@ -826,7 +881,7 @@ class Game:
             small = pygame.transform.smoothscale(self.canvas.subsurface(area),
                                                  (area.width // SS, area.height // SS))
             board.blit(small, (area.x // SS, area.y // SS))
-        board.blit(LIGHT, (math.sin(self.now * 0.35) * 70 - 80, 0),
+        board.blit(self.light, (math.sin(self.now * 0.35) * 70 - 80, 0),
                    special_flags=pygame.BLEND_RGB_ADD)
         screen.fill((14, 28, 62))
         wobble = self.shake * 26
@@ -841,8 +896,10 @@ class Game:
             draw_panel("Game over", ACCENT,
                        [f"Final score {self.score}, level {self.level}, "
                         f"{self.choices['Speed'].lower()}",
-                        "Space to restart, Q for the menu"])
+                        "Tap to play again" if settings.touch
+                        else "Space to restart, Q for the menu"])
         elif self.in_menu:
             draw_menu(self.OPTIONS, self.choices, self.selected)
         elif self.waiting:
-            draw_panel(f"Level {self.level}", TITLE_COLOR, ["Press Space to start"])
+            draw_panel(f"Level {self.level}", TITLE_COLOR, [
+                "Tap to start" if settings.touch else "Press Space to start"])

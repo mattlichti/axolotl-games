@@ -4,10 +4,9 @@ import math
 import pygame
 
 from shared import (ASLEEP, HAPPY, INK, PAD_DARK, PRESENT_COLORS, SKINS, WEB, WHITE, Snow,
-                    draw_face, draw_flipper, draw_lights, draw_pad, draw_present, load_font,
-                    make_sprite, mix, settings, to_scene)
+                    draw_face, draw_flipper, draw_lights, draw_pad, draw_present, is_portrait,
+                    load_font, make_sprite, mix, settings, to_scene)
 
-WIDTH, HEIGHT = 1020, 560
 GAMES = ["Snake", "Minesweeper", "Pinball"]
 
 ACCENT = (255, 120, 156)
@@ -26,12 +25,17 @@ class Menu:
         self.selected = selected
         self.next_scene = None
         self.now = 0.0
-        self.snow = Snow(WIDTH, HEIGHT)
-        self.cards = {name: pygame.Rect(70 + i * 300, 150, 280, 250)
+        self.pressed = False  # Whether a finger is down
+        self.portrait = is_portrait()
+        self.width, self.height = (520, 1070) if self.portrait else (1020, 560)
+        self.middle = self.width // 2
+        self.cards = {name: pygame.Rect(120, 140 + i * 265, 280, 250) if self.portrait
+                      else pygame.Rect(70 + i * 300, 150, 280, 250)
                       for i, name in enumerate(GAMES)}
         self.toggle = pygame.Rect(0, 0, 260, 42)
-        self.toggle.center = (WIDTH // 2, 450)
-        self.screen = pygame.Surface((WIDTH, HEIGHT))
+        self.toggle.center = (self.middle, self.height - 110)
+        self.snow = Snow(self.width, self.height)
+        self.screen = pygame.Surface((self.width, self.height))
         self.set_christmas(settings.christmas)
 
     def set_christmas(self, enabled):
@@ -44,20 +48,20 @@ class Menu:
         else:
             self.covers = [make_sprite(54, PAD_DARK, draw_pad)] * 2
         top, bottom = ((52, 88, 146), (18, 30, 76)) if enabled else ((38, 140, 166), (14, 60, 104))
-        self.background = pygame.Surface((WIDTH, HEIGHT))
-        for y in range(HEIGHT):
-            pygame.draw.line(self.background, mix(top, bottom, y / HEIGHT), (0, y), (WIDTH, y))
+        self.background = pygame.Surface((self.width, self.height))
+        for y in range(self.height):
+            pygame.draw.line(self.background, mix(top, bottom, y / self.height),
+                             (0, y), (self.width, y))
 
     def play(self, name):
         self.selected = name
         self.next_scene = name
 
-    def handle_click(self, pos):
-        pos = to_scene(pos, self.screen.get_size())
-        if self.toggle.collidepoint(pos):
+    def handle_click(self, point):
+        if self.toggle.collidepoint(point):
             self.set_christmas(not settings.christmas)
         for name, card in self.cards.items():
-            if card.collidepoint(pos):
+            if card.collidepoint(point):
                 self.play(name)
 
     def handle_key(self, key):
@@ -78,7 +82,14 @@ class Menu:
                 if card.collidepoint(to_scene(event.pos, self.screen.get_size())):
                     self.selected = name
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            self.handle_click(event.pos)
+            self.handle_click(to_scene(event.pos, self.screen.get_size()))
+
+    def handle_touch(self, kind, finger, point):
+        if kind == pygame.FINGERDOWN:
+            self.pressed = True
+        elif kind == pygame.FINGERUP and self.pressed:
+            self.pressed = False
+            self.handle_click(point)
 
     def update(self, dt):
         self.now += dt
@@ -135,7 +146,7 @@ class Menu:
 
     def draw(self):
         self.screen.blit(self.background, (0, 0))
-        self.draw_text("Axolotl Games", title_font, TITLE_COLOR, (WIDTH // 2, 86))
+        self.draw_text("Axolotl Games", title_font, TITLE_COLOR, (self.middle, 86))
         for name, card in self.cards.items():
             chosen = name == self.selected
             pygame.draw.rect(self.screen, CARD_CHOSEN if chosen else CARD, card, border_radius=24)
@@ -150,10 +161,13 @@ class Menu:
                          border_radius=21)
         self.draw_text(f"Christmas mode: {'on' if settings.christmas else 'off'}", small_font,
                        INK if settings.christmas else WHITE, self.toggle.center)
-        self.draw_text("Click a game, or use the arrow keys and Space",
-                       small_font, WHITE, (WIDTH // 2, 502))
-        self.draw_text("C for Christmas mode" if WEB else "C for Christmas mode, F for full screen",
-                       small_font, WHITE, (WIDTH // 2, 528))
+        if settings.touch:
+            lines = ["Tap a game to play"]
+        else:
+            lines = ["Click a game, or use the arrow keys and Space",
+                     "C for Christmas mode" if WEB else "C for Christmas mode, F for full screen"]
+        for i, line in enumerate(lines):
+            self.draw_text(line, small_font, WHITE, (self.middle, self.height - 58 + i * 26))
         if settings.christmas:
             self.snow.draw(self.screen)
-            draw_lights(self.screen, WIDTH, self.now)
+            draw_lights(self.screen, self.width, self.now)
