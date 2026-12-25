@@ -1,21 +1,14 @@
 """Axolotl Minesweeper: clear the lily pads without waking the axolotls."""
 import math
 import random
-import sys
-from pathlib import Path
 
 import pygame
 
-from board import LOST, PLAYING, WON, Board
+from minesweeper.board import LOST, PLAYING, WON, Board
+from shared import (ASLEEP, AWAKE, HAPPY, INK, PAD_DARK, PRESENT_COLORS, SKINS, WHITE, Snow,
+                    draw_face, draw_lights, draw_menu_button, draw_pad, draw_present, load_font,
+                    make_sprite, mix, settings, to_scene)
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
-from shared import (ASLEEP, AWAKE, CHRISTMAS, FULLSCREEN, HAPPY, INK, PAD_DARK, PRESENT_COLORS,
-                    SKINS, WHITE, Snow, back_to_menu, draw_face, draw_lights, draw_menu_button,
-                    draw_pad, draw_present, make_sprite, mix, show_scene, to_scene)
-
-pygame.init()
-
-FPS = 60
 HUD_HEIGHT = 104
 MENU_BUTTON = pygame.Rect(14, 70, 76, 26)
 
@@ -26,9 +19,8 @@ NAVY = (14, 28, 62)
 TAB = (30, 50, 92)
 ACCENT = (255, 120, 156)
 TITLE_COLOR = (255, 200, 215)
-WATER_TOP, WATER_BOTTOM = (28, 104, 136), (14, 60, 104)
-if CHRISTMAS:
-    WATER_TOP, WATER_BOTTOM = (44, 74, 128), (18, 30, 76)
+WATER = ((28, 104, 136), (14, 60, 104))
+CHRISTMAS_WATER = ((44, 74, 128), (18, 30, 76))
 NUMBER_COLORS = [None, (150, 220, 255), (150, 240, 160), (255, 150, 150), (214, 180, 255),
                  (255, 206, 110), (120, 240, 226), (255, 170, 220), (255, 255, 255)]
 
@@ -36,10 +28,8 @@ PAD_FRAMES = 8  # Steps in the animation of a lily pad shrinking away
 PAD_TIME = 0.16
 RIPPLE = 0.035  # Animation delay per cell of distance from the click
 
-clock = pygame.time.Clock()
-FONT_NAMES = "arialroundedmtbold,verdana,dejavusans"  # Falls back to pygame's own
-font = pygame.font.SysFont(FONT_NAMES, 24)
-small_font = pygame.font.SysFont(FONT_NAMES, 17)
+font = load_font(24)
+small_font = load_font(17)
 
 
 # --- Sprites -----------------------------------------------------------------
@@ -88,8 +78,9 @@ def draw_cross(surface, size):
 def make_background(columns, rows, cell):
     width, height = columns * cell, rows * cell
     surface = pygame.Surface((width, height))
+    top, bottom = CHRISTMAS_WATER if settings.christmas else WATER
     for y in range(height):
-        pygame.draw.line(surface, mix(WATER_TOP, WATER_BOTTOM, y / height), (0, y), (width, y))
+        pygame.draw.line(surface, mix(top, bottom, y / height), (0, y), (width, y))
     overlay = pygame.Surface((width, height), pygame.SRCALPHA)
     for x in range(columns):
         for y in range(rows):
@@ -104,7 +95,7 @@ class Sprites:
 
     def __init__(self, columns, rows, cell):
         self.background = make_background(columns, rows, cell)
-        if CHRISTMAS:
+        if settings.christmas:
             covers = [make_sprite(cell, color, lambda s, size: draw_present(s, size, color))
                       for color in PRESENT_COLORS[:2]]
             self.flag = make_sprite(cell, (112, 58, 12), draw_star)
@@ -122,19 +113,21 @@ class Sprites:
         self.faces = [{mood: make_sprite(cell, skin["dark"],
                                          lambda s, size: draw_face(s, size, skin, mood))
                        for mood in (ASLEEP, AWAKE, HAPPY)} for skin in SKINS]
-        number_font = pygame.font.SysFont(FONT_NAMES, int(cell * 0.58))
+        number_font = load_font(int(cell * 0.58))
         self.numbers = [None] + [number_font.render(str(n), True, NUMBER_COLORS[n])
                                  for n in range(1, 9)]
-        self.z_font = pygame.font.SysFont(FONT_NAMES, max(11, int(cell * 0.28)))
+        self.z_font = load_font(max(11, int(cell * 0.28)))
         self.z = self.z_font.render("z", True, WHITE)
 
 
 # --- Game --------------------------------------------------------------------
 
 class Game:
+    title = "Axolotl Minesweeper (right-click or Space to flag)"
+
     def __init__(self):
         self.now = 0.0
-        self.fullscreen = FULLSCREEN
+        self.next_scene = None
         self.buttons = {mood: make_sprite(60, SKINS[0]["dark"],
                                           lambda s, size: draw_face(s, size, SKINS[0], mood))
                         for mood in (ASLEEP, AWAKE, HAPPY)}
@@ -144,7 +137,6 @@ class Game:
         self.level = level
         self.columns, self.rows, self.count, self.cell = LEVELS[level]
         self.size = (self.columns * self.cell, self.rows * self.cell + HUD_HEIGHT)
-        self.open_window()
         self.screen = pygame.Surface(self.size)
         self.sprites = Sprites(self.columns, self.rows, self.cell)
         middle = self.size[0] // 2
@@ -152,19 +144,8 @@ class Game:
         self.face_rect.center = (middle, 34)
         self.tabs = {name: pygame.Rect(middle - 150 + i * 102, 70, 96, 26)
                      for i, name in enumerate(LEVELS)}
-        self.snow = Snow(*self.size) if CHRISTMAS else None
+        self.snow = Snow(*self.size) if settings.christmas else None
         self.restart()
-
-    def open_window(self):
-        if self.fullscreen:
-            self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-        else:
-            self.window = pygame.display.set_mode(self.size)
-        pygame.display.set_caption("Axolotl Minesweeper (right-click or Space to flag)")
-
-    def set_fullscreen(self, enabled):
-        self.fullscreen = enabled
-        self.open_window()
 
     def restart(self):
         self.board = Board(self.columns, self.rows, self.count)
@@ -174,7 +155,7 @@ class Game:
         self.woken_at = {}  # When each axolotl wakes up, after a loss
 
     def to_scene(self, pos):
-        return to_scene(pos, self.window.get_size(), self.size)
+        return to_scene(pos, self.size)
 
     def cell_at(self, point):
         x = math.floor(point[0] / self.cell)
@@ -193,7 +174,8 @@ class Game:
     def handle_click(self, pos, flagging):
         point = self.to_scene(pos)
         if MENU_BUTTON.collidepoint(point):
-            back_to_menu(self.fullscreen)
+            self.next_scene = "Menu"
+            return
         if self.face_rect.collidepoint(point):
             self.restart()
             return
@@ -208,15 +190,7 @@ class Game:
             self.reveal(cell)
 
     def handle_key(self, key):
-        if key == pygame.K_f:
-            self.set_fullscreen(not self.fullscreen)
-        elif key == pygame.K_ESCAPE:
-            if self.fullscreen:
-                self.set_fullscreen(False)
-            else:
-                pygame.quit()
-                sys.exit()
-        elif key == pygame.K_r:
+        if key == pygame.K_r:
             self.restart()
         elif key in (pygame.K_1, pygame.K_2, pygame.K_3):
             self.set_level(list(LEVELS)[key - pygame.K_1])
@@ -227,6 +201,14 @@ class Game:
             cell = self.cell_at(self.to_scene(pygame.mouse.get_pos()))
             if cell:
                 self.board.toggle_flag(cell)
+
+    def handle_event(self, event):
+        if event.type == pygame.KEYDOWN:
+            self.handle_key(event.key)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+            # Ctrl-click also flags, for Mac trackpads
+            flagging = event.button == 3 or pygame.key.get_mods() & pygame.KMOD_CTRL
+            self.handle_click(event.pos, flagging)
 
     def update(self, dt):
         self.now += dt
@@ -281,7 +263,7 @@ class Game:
     def draw_hud(self):
         width = self.size[0]
         self.screen.fill(NAVY, (0, 0, width, HUD_HEIGHT))
-        if CHRISTMAS:
+        if settings.christmas:
             draw_lights(self.screen, width, self.now)
         self.draw_text(str(self.board.unflagged_count), font, WHITE, midleft=(20, 28))
         self.draw_text("axolotls left", small_font, TITLE_COLOR, midleft=(20, 52))
@@ -307,26 +289,3 @@ class Game:
         if self.snow:
             self.snow.draw(self.screen)
         self.draw_hud()
-        show_scene(self.window, self.screen)
-
-
-def main():
-    game = Game()
-    while True:
-        dt = min(clock.tick(FPS) / 1000, 0.05)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            if event.type == pygame.KEYDOWN:
-                game.handle_key(event.key)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
-                # Ctrl-click also flags, for Mac trackpads
-                flagging = event.button == 3 or pygame.key.get_mods() & pygame.KMOD_CTRL
-                game.handle_click(event.pos, flagging)
-        game.update(dt)
-        game.draw()
-
-
-if __name__ == "__main__":
-    main()

@@ -1,15 +1,15 @@
-"""Axolotl and Christmas art shared by the menu and the games."""
+"""Settings, window helpers and art shared by the menu and the games."""
 import math
 import random
-import subprocess
 import sys
 from pathlib import Path
 
 import pygame
 
-CHRISTMAS = "--christmas" in sys.argv
-FULLSCREEN = "--fullscreen" in sys.argv
-FROM_MENU = "--from-menu" in sys.argv  # The menu is waiting for this game to close
+pygame.init()
+
+WEB = sys.platform == "emscripten"  # Running in a browser, through pygbag
+FONT_FILE = Path(__file__).resolve().parent / "fonts" / "Nunito-ExtraBold.ttf"
 SS = 4  # Sprites are drawn this much larger, then scaled down for smooth edges
 
 WHITE = (255, 255, 255)
@@ -30,6 +30,17 @@ SKINS = [  # Pink, orange, blue
 ASLEEP, AWAKE, HAPPY = "asleep", "awake", "happy"
 
 
+class Settings:
+    christmas = False
+
+
+settings = Settings()
+
+
+def load_font(size):
+    return pygame.font.Font(str(FONT_FILE), size)
+
+
 def mix(a, b, t):
     return tuple(int(x + (y - x) * t) for x, y in zip(a, b))
 
@@ -43,14 +54,15 @@ def fit(window_size, scene_size):
     return rect, scale
 
 
-def to_scene(pos, window_size, scene_size):
+def to_scene(pos, scene_size):
     """Convert a mouse position in the window to a point in the scene."""
-    rect, scale = fit(window_size, scene_size)
+    rect, scale = fit(pygame.display.get_surface().get_size(), scene_size)
     return (pos[0] - rect.x) / scale, (pos[1] - rect.y) / scale
 
 
-def show_scene(window, scene):
+def show_scene(scene):
     """Show a finished frame, scaled to fit and centered in the window."""
+    window = pygame.display.get_surface()
     rect, _ = fit(window.get_size(), scene.get_size())
     if rect.size != scene.get_size():
         scene = pygame.transform.smoothscale(scene, rect.size)
@@ -63,19 +75,6 @@ def draw_menu_button(surface, rect, font):
     pygame.draw.rect(surface, (30, 50, 92), rect, border_radius=rect.height // 2)
     label = font.render("Menu", True, WHITE)
     surface.blit(label, label.get_rect(center=rect.center))
-
-
-def back_to_menu(fullscreen):
-    """Close this game, opening the menu if it isn't already waiting."""
-    pygame.quit()
-    if not FROM_MENU:
-        command = [sys.executable, str(Path(__file__).resolve().parent / "menu.py")]
-        if CHRISTMAS:
-            command.append("--christmas")
-        if fullscreen:
-            command.append("--fullscreen")
-        subprocess.run(command)
-    sys.exit()
 
 
 def make_sprite(size, edge_color, draw):
@@ -142,7 +141,7 @@ def draw_flipper(surface, pivot, tip, radius):
     pygame.draw.circle(surface, skin["gill"], a, radius * 0.4)
 
 
-def draw_face(surface, size, skin, mood, christmas=CHRISTMAS):
+def draw_face(surface, size, skin, mood):
     """An axolotl's face, seen from the front."""
     def at(x, y):
         return (size * (0.5 + x), size * (0.54 + y))
@@ -190,7 +189,7 @@ def draw_face(surface, size, skin, mood, christmas=CHRISTMAS):
     else:
         curve(0, 0.075, 0.09 if mood == HAPPY else 0.055, 0.05, 0.013)
 
-    if christmas:  # Santa hat
+    if settings.christmas:  # Santa hat
         pygame.draw.polygon(surface, HAT_RED, [at(*p) for p in (
             (-0.19, -0.21), (-0.10, -0.39), (0.04, -0.47), (0.18, -0.43), (0.29, -0.32),
             (0.17, -0.34), (0.19, -0.21))])

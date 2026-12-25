@@ -1,24 +1,17 @@
 """Axolotl Pinball: bounce a pearl off sleepy axolotls and spell their name."""
 import functools
 import math
-import sys
-from pathlib import Path
 
 import pygame
 
-from table import (ARCH_RADIUS, ARCH_X, ARCH_Y, BALL_RADIUS, BUMPER_RADIUS, BUMPERS, DIVIDER, GATE,
-                   HEIGHT, LANE_Y, LANES, LAUNCH_X, LAUNCH_Y, LEFT, MIDDLE, RIGHT, SLING,
-                   START_BALLS, TARGETS, WALL_RADIUS, WIDTH, WORD, Flipper, Table, make_walls,
-                   mirror)
+from pinball.table import (ARCH_RADIUS, ARCH_X, ARCH_Y, BALL_RADIUS, BUMPER_RADIUS, BUMPERS,
+                           DIVIDER, GATE, HEIGHT, LANE_Y, LANES, LAUNCH_X, LAUNCH_Y, LEFT, MIDDLE,
+                           RIGHT, SLING, START_BALLS, TARGETS, WALL_RADIUS, WIDTH, WORD, Flipper,
+                           Table, make_walls, mirror)
+from shared import (ASLEEP, AWAKE, HAPPY, HAT_RED, INK, PAD, PAD_DARK, SKINS, WHITE, Snow,
+                    draw_face, draw_flipper, draw_lights, draw_menu_button, load_font, make_sprite,
+                    mix, settings, to_scene)
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
-from shared import (ASLEEP, AWAKE, CHRISTMAS, FULLSCREEN, HAPPY, HAT_RED, INK, PAD, PAD_DARK,
-                    SKINS, WHITE, Snow, back_to_menu, draw_face, draw_flipper, draw_lights,
-                    draw_menu_button, make_sprite, mix, show_scene, to_scene)
-
-pygame.init()
-
-FPS = 60
 HUD_HEIGHT = 56
 SIZE = (WIDTH, HEIGHT + HUD_HEIGHT)
 MENU_BUTTON = pygame.Rect(14, 15, 76, 28)
@@ -30,11 +23,9 @@ ACCENT = (255, 120, 156)
 TITLE_COLOR = (255, 200, 215)
 GOLD = (255, 214, 102)
 UNLIT = (78, 122, 166)
-WATER_TOP, WATER_BOTTOM = (32, 122, 150), (14, 56, 100)
-RAIL, SLING_COLOR = (150, 214, 224), (240, 120, 110)
-if CHRISTMAS:
-    WATER_TOP, WATER_BOTTOM = (48, 80, 138), (18, 30, 76)
-    RAIL, SLING_COLOR = (226, 236, 250), HAT_RED
+# Water top, water bottom, rails, slingshots
+COLORS = ((32, 122, 150), (14, 56, 100), (150, 214, 224), (240, 120, 110))
+CHRISTMAS_COLORS = ((48, 80, 138), (18, 30, 76), (226, 236, 250), HAT_RED)
 
 AWAKE_TIME = 0.8  # How long a bumper axolotl stays awake after a hit
 FLASH_TIME = 0.15
@@ -45,18 +36,16 @@ LEFT_KEYS = (pygame.K_LEFT, pygame.K_a, pygame.K_z, pygame.K_LSHIFT)
 RIGHT_KEYS = (pygame.K_RIGHT, pygame.K_d, pygame.K_SLASH, pygame.K_RSHIFT)
 PLUNGER_KEYS = (pygame.K_SPACE, pygame.K_DOWN)
 
-clock = pygame.time.Clock()
-FONT_NAMES = "arialroundedmtbold,verdana,dejavusans"  # Falls back to pygame's own
-font = pygame.font.SysFont(FONT_NAMES, 24)
-small_font = pygame.font.SysFont(FONT_NAMES, 17)
-big_font = pygame.font.SysFont(FONT_NAMES, 52)
+font = load_font(24)
+small_font = load_font(17)
+big_font = load_font(52)
 
 
 # --- Sprites -----------------------------------------------------------------
 
 def draw_ball(surface, size):
     """A pearl, or a silver bauble in Christmas mode."""
-    light, dark = ((255, 255, 255), (138, 150, 176)) if CHRISTMAS else (
+    light, dark = ((255, 255, 255), (138, 150, 176)) if settings.christmas else (
         (255, 252, 246), (196, 160, 190))
     for i in range(24):
         f = i / 23
@@ -71,7 +60,7 @@ def draw_bumper(surface, size):
     pygame.draw.circle(surface, PAD_DARK, middle, size * 0.5)
     pygame.draw.circle(surface, PAD, middle, size * 0.46)
     pygame.draw.circle(surface, mix(PAD, PAD_DARK, 0.5), middle, size * 0.38)
-    if CHRISTMAS:
+    if settings.christmas:
         for i in range(10):
             angle = i * math.tau / 10
             spot = (size * (0.5 + math.cos(angle) * 0.43), size * (0.5 + math.sin(angle) * 0.43))
@@ -92,9 +81,14 @@ def flipper_sprite(side, degrees):
     return make_sprite(extent, SKINS[0]["dark"], draw)
 
 
+def get_colors():
+    return CHRISTMAS_COLORS if settings.christmas else COLORS
+
+
 def make_background():
     """The water, walls and slingshots: everything on the table that never moves."""
     surface = pygame.Surface((WIDTH * SS, HEIGHT * SS))
+    water_top, water_bottom, rail_color, sling_color = get_colors()
 
     def scaled(points):
         return [(x * SS, y * SS) for x, y in points]
@@ -107,12 +101,12 @@ def make_background():
     pygame.draw.polygon(mask, WHITE, scaled(outline))
     water = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
     for y in range(HEIGHT * SS):
-        color = mix(WATER_TOP, WATER_BOTTOM, y / (HEIGHT * SS))
+        color = mix(water_top, water_bottom, y / (HEIGHT * SS))
         pygame.draw.line(water, color, (0, y), (WIDTH * SS, y))
     water.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     surface.blit(water, (0, 0))
 
-    def rail(a, b, color=RAIL):
+    def rail(a, b, color=rail_color):
         a, b = pygame.Vector2(a) * SS, pygame.Vector2(b) * SS
         across = (b - a).normalize().rotate(90) * WALL_RADIUS * SS
         pygame.draw.polygon(surface, color, [a + across, b + across, b - across, a - across])
@@ -120,12 +114,12 @@ def make_background():
             pygame.draw.circle(surface, color, end, WALL_RADIUS * SS)
 
     for shape in (SLING, [mirror(point) for point in SLING]):
-        pygame.draw.polygon(surface, mix(SLING_COLOR, INK, 0.35), scaled(shape))
+        pygame.draw.polygon(surface, mix(sling_color, INK, 0.35), scaled(shape))
     for a, b in zip(arch, arch[1:]):
         rail(a, b)
     for wall in make_walls():
         if wall.target is None:
-            rail(wall.a, wall.b, RAIL if wall.sling is None else SLING_COLOR)
+            rail(wall.a, wall.b, rail_color if wall.sling is None else sling_color)
     rail(*GATE, color=ACCENT)
     return pygame.transform.smoothscale(surface, (WIDTH, HEIGHT))
 
@@ -133,11 +127,12 @@ def make_background():
 # --- Game --------------------------------------------------------------------
 
 class Game:
+    title = "Axolotl Pinball"
+
     def __init__(self):
         self.now = 0.0
         self.best = 0
-        self.fullscreen = FULLSCREEN
-        self.open_window()
+        self.next_scene = None
         self.screen = pygame.Surface(SIZE)
         self.field = pygame.Surface((WIDTH, HEIGHT))
         self.background = make_background()
@@ -147,7 +142,7 @@ class Game:
         self.faces = [{mood: make_sprite(60, skin["dark"],
                                          lambda s, size: draw_face(s, size, skin, mood))
                        for mood in (ASLEEP, AWAKE, HAPPY)} for skin in SKINS]
-        self.snow = Snow(*SIZE) if CHRISTMAS else None
+        self.snow = Snow(*SIZE) if settings.christmas else None
         self.restart()
 
     def restart(self):
@@ -158,31 +153,12 @@ class Game:
         self.message, self.message_at = "", -MESSAGE_TIME
         self.shaken_at = -1.0
 
-    def open_window(self):
-        if self.fullscreen:
-            self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-        else:
-            self.window = pygame.display.set_mode(SIZE)
-        pygame.display.set_caption("Axolotl Pinball")
-
-    def set_fullscreen(self, enabled):
-        self.fullscreen = enabled
-        self.open_window()
-
     def handle_click(self, pos):
-        if MENU_BUTTON.collidepoint(to_scene(pos, self.window.get_size(), SIZE)):
-            back_to_menu(self.fullscreen)
+        if MENU_BUTTON.collidepoint(to_scene(pos, SIZE)):
+            self.next_scene = "Menu"
 
     def handle_key(self, key):
-        if key == pygame.K_f:
-            self.set_fullscreen(not self.fullscreen)
-        elif key == pygame.K_ESCAPE:
-            if self.fullscreen:
-                self.set_fullscreen(False)
-            else:
-                pygame.quit()
-                sys.exit()
-        elif key == pygame.K_r or (key == pygame.K_SPACE and self.table.over):
+        if key == pygame.K_r or (key == pygame.K_SPACE and self.table.over):
             self.restart()
         elif key in PLUNGER_KEYS:
             self.table.press_plunger()
@@ -197,6 +173,16 @@ class Game:
             self.table.release_plunger()
         self.held.discard(key)
         self.move_flippers()
+
+    def handle_event(self, event):
+        if event.type == pygame.KEYDOWN:
+            self.handle_key(event.key)
+        elif event.type == pygame.KEYUP:
+            self.handle_key_up(event.key)
+        elif event.type == pygame.WINDOWFOCUSLOST:
+            self.release_all()
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.handle_click(event.pos)
 
     def release_all(self):
         """Let go of everything, as key releases are missed while unfocused."""
@@ -283,7 +269,7 @@ class Game:
     def draw_plunger(self):
         top = LAUNCH_Y + BALL_RADIUS + self.table.charge * 16
         pygame.draw.rect(self.field, ACCENT, (LAUNCH_X - 9, top, 18, 6), border_radius=3)
-        pygame.draw.rect(self.field, RAIL, (LAUNCH_X - 3, top + 6, 6, HEIGHT - top))
+        pygame.draw.rect(self.field, get_colors()[2], (LAUNCH_X - 3, top + 6, 6, HEIGHT - top))
         if self.table.charging:
             height = 120 * self.table.charge
             pygame.draw.rect(self.field, mix(GOLD, ACCENT, self.table.charge),
@@ -322,7 +308,7 @@ class Game:
     def draw_hud(self):
         middle = HUD_HEIGHT // 2 + 2
         self.screen.fill(NAVY, (0, 0, WIDTH, HUD_HEIGHT))
-        if CHRISTMAS:
+        if settings.christmas:
             draw_lights(self.screen, WIDTH, self.now)
         draw_menu_button(self.screen, MENU_BUTTON, small_font)
         self.draw_text(self.screen, f"{self.table.score:,}", font, WHITE, center=(MIDDLE, middle))
@@ -350,28 +336,3 @@ class Game:
         if self.snow:
             self.snow.draw(self.screen)
         self.draw_hud()
-        show_scene(self.window, self.screen)
-
-
-def main():
-    game = Game()
-    while True:
-        dt = min(clock.tick(FPS) / 1000, 0.05)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            if event.type == pygame.KEYDOWN:
-                game.handle_key(event.key)
-            elif event.type == pygame.KEYUP:
-                game.handle_key_up(event.key)
-            elif event.type == pygame.WINDOWFOCUSLOST:
-                game.release_all()
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                game.handle_click(event.pos)
-        game.update(dt)
-        game.draw()
-
-
-if __name__ == "__main__":
-    main()

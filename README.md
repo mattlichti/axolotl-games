@@ -2,20 +2,22 @@
 
 Small axolotl-themed arcade games made with pygame: Snake, Minesweeper and Pinball.
 
-## Play
+**[Play in your browser](https://ds.mattlichti.com/axolotl-games/)** (you'll need a keyboard)
+
+## Run on your computer
 
 With [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-uv run menu.py
+uv run main.py
 ```
 
-Press C in the menu for Christmas mode, or F for full screen.
+Press C in the menu for Christmas mode, F for full screen, or Escape to go back.
 
-Each game also runs on its own, with optional `--christmas` and `--fullscreen` flags:
+You can also go straight to a game, with optional `--christmas` and `--fullscreen` flags:
 
 ```bash
-uv run snake/main.py --christmas
+uv run main.py snake --christmas
 ```
 
 ## Test
@@ -23,3 +25,17 @@ uv run snake/main.py --christmas
 ```bash
 uv run pytest
 ```
+
+## Publish the browser version
+
+The browser version is built with [pygbag](https://pygame-web.github.io/), which runs the same
+code through WebAssembly.
+
+```bash
+web/build.sh    # Build it into build/site
+web/publish.sh  # Build it and publish it to GitHub Pages
+```
+
+## Credits
+
+The font is [Nunito](https://github.com/googlefonts/nunito), under the SIL Open Font License.

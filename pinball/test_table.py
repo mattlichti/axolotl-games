@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from table import (DIVIDER, LAUNCH_X, LAUNCH_Y, LEFT, LETTER_POINTS, RIGHT, START_BALLS, WORD,
+from pinball.table import (DIVIDER, LAUNCH_X, LAUNCH_Y, LEFT, LETTER_POINTS, RIGHT, START_BALLS, WORD,
                    WORD_POINTS, Ball, Table)
 
 FRAME = 1 / 60

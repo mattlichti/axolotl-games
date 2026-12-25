@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from board import LOST, PLAYING, WON, Board
+from minesweeper.board import LOST, PLAYING, WON, Board
 
 
 def make_board(width, height, axolotls):

@@ -1,16 +1,11 @@
 """Axolotl: a snake-style game starring a hungry pink axolotl."""
 import math
 import random
-import sys
-from pathlib import Path
 
 import pygame
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
-from shared import (CHRISTMAS, FULLSCREEN, HAT_RED, PRESENT_COLORS, Snow, back_to_menu, draw_lights,
-                    draw_menu_button, draw_present, make_sprite, show_scene, to_scene)
-
-pygame.init()
+from shared import (HAT_RED, PRESENT_COLORS, WEB, Snow, draw_lights, draw_menu_button,
+                    draw_present, load_font, make_sprite, settings, to_scene)
 
 # Layout. The scene is drawn at SS times the window size, then scaled down for
 # smooth edges.
@@ -21,7 +16,6 @@ HUD_HEIGHT = 56
 MENU_BUTTON = pygame.Rect(14, 13, 76, 28)
 SS = 2
 C = CELL_SIZE * SS
-FPS = 60
 
 POINTS_PER_LEVEL = 50
 MAX_LEVEL = 5
@@ -67,37 +61,18 @@ THEMES = [
     ((82, 76, 158), (24, 22, 78), (92, 84, 128), (110, 226, 214)),
 ]
 
-if CHRISTMAS:  # Wintry nights, with pine trees and presents
-    THEMES = [
-        ((62, 112, 164), (24, 50, 104), (104, 116, 128), (120, 210, 150)),
-        ((44, 92, 150), (18, 34, 88), (112, 108, 134), (120, 210, 150)),
-        ((40, 116, 132), (14, 50, 84), (118, 112, 104), (140, 220, 150)),
-        ((78, 84, 158), (30, 32, 92), (106, 98, 142), (120, 210, 170)),
-        ((56, 56, 122), (16, 18, 62), (92, 84, 128), (110, 210, 180)),
-    ]
+CHRISTMAS_THEMES = [  # Wintry nights, with pine trees and presents
+    ((62, 112, 164), (24, 50, 104), (104, 116, 128), (120, 210, 150)),
+    ((44, 92, 150), (18, 34, 88), (112, 108, 134), (120, 210, 150)),
+    ((40, 116, 132), (14, 50, 84), (118, 112, 104), (140, 220, 150)),
+    ((78, 84, 158), (30, 32, 92), (106, 98, 142), (120, 210, 170)),
+    ((56, 56, 122), (16, 18, 62), (92, 84, 128), (110, 210, 180)),
+]
 
-# Everything is drawn on `screen`, which is scaled to fit the actual window
-WINDOW_SIZE = (BOARD, BOARD + HUD_HEIGHT)
-window = pygame.display.set_mode(WINDOW_SIZE)
-screen = pygame.Surface(WINDOW_SIZE).convert()
-pygame.display.set_caption("Axolotl")
-clock = pygame.time.Clock()
-FONT_NAMES = "arialroundedmtbold,verdana,dejavusans"  # Falls back to pygame's own
-font = pygame.font.SysFont(FONT_NAMES, 24)
-small_font = pygame.font.SysFont(FONT_NAMES, 17)
-big_font = pygame.font.SysFont(FONT_NAMES, 76)
-
-
-def set_fullscreen(enabled):
-    global window
-    if enabled:
-        window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
-    else:
-        window = pygame.display.set_mode(WINDOW_SIZE)
-
-
-def is_fullscreen():
-    return bool(window.get_flags() & pygame.FULLSCREEN)
+screen = pygame.Surface((BOARD, BOARD + HUD_HEIGHT))
+font = load_font(24)
+small_font = load_font(17)
+big_font = load_font(76)
 
 
 def get_level_obstacles(level):
@@ -164,6 +139,25 @@ def to_pixels(pos):
     return ((pos[0] + 0.5) * C, (pos[1] + 0.5) * C)
 
 
+def areas_around(circles):
+    """The parts of the board touched by (x, y, radius) circles, as rects that
+    don't overlap. Only these are redrawn each frame."""
+    rows = {}
+    for x, y, radius in circles:
+        left, right = max(0, int((x - radius) // C)), min(GRID_SIZE - 1, int((x + radius) // C))
+        for row in range(max(0, int((y - radius) // C)),
+                         min(GRID_SIZE - 1, int((y + radius) // C)) + 1):
+            rows.setdefault(row, set()).update(range(left, right + 1))
+    areas = []
+    for row, columns in rows.items():
+        for column in sorted(columns):
+            if column - 1 in columns:
+                areas[-1].width += C
+            else:
+                areas.append(pygame.Rect(column * C, row * C, C, C))
+    return areas
+
+
 # --- Scenery -----------------------------------------------------------------
 
 def draw_rock(surface, cell, rock, accent, rng):
@@ -208,10 +202,11 @@ def draw_pine(surface, x, y, color):
 
 def make_background(level, obstacles):
     """Pre-render the water, floor and rocks for a level."""
-    top, bottom, rock, accent = THEMES[min(level, MAX_LEVEL) - 1]
+    themes = CHRISTMAS_THEMES if settings.christmas else THEMES
+    top, bottom, rock, accent = themes[min(level, MAX_LEVEL) - 1]
     rng = random.Random(level)
     size = BOARD * SS
-    surface = pygame.Surface((size, size)).convert()
+    surface = pygame.Surface((size, size))
     for y in range(size):
         pygame.draw.line(surface, mix(top, bottom, y / size), (0, y), (size, y))
 
@@ -231,7 +226,7 @@ def make_background(level, obstacles):
     for _ in range(26):
         x, y = rng.uniform(0, size), rng.uniform(0, size)
         color = mix(mix(top, bottom, y / size), accent, 0.22)
-        if CHRISTMAS:
+        if settings.christmas:
             draw_pine(surface, x, y, color)
             continue
         for _ in range(5):
@@ -249,7 +244,7 @@ def make_background(level, obstacles):
                          border_radius=int(C * 0.35))
     surface.blit(shadow, (0, 0))
     for cell in sorted(obstacles, key=lambda c: (c[1], c[0])):
-        if CHRISTMAS:
+        if settings.christmas:
             color = rng.choice(PRESENT_COLORS)
             present = make_sprite(C, color, lambda s, size: draw_present(s, size, color))
             surface.blit(present, (cell[0] * C, cell[1] * C))
@@ -267,11 +262,11 @@ def make_light():
         shade = rng.randint(12, 26)
         pygame.draw.polygon(small, (shade, shade, shade),
                             [(x, 0), (x + w, 0), (x + w * 2 - 140, 400), (x - 140, 400)])
-    blurred = small.convert()
+    blurred = small
     for scale in (8, 4, 6, 3, 5, 2):  # Repeated down/up scaling acts as a blur
         reduced = pygame.transform.smoothscale(blurred, (600 // scale, 400 // scale))
         blurred = pygame.transform.smoothscale(reduced, (600, 400))
-    return pygame.transform.smoothscale(blurred, (BOARD + 160, BOARD)).convert()
+    return pygame.transform.smoothscale(blurred, (BOARD + 160, BOARD))
 
 
 def make_bubble(radius):
@@ -335,7 +330,7 @@ def draw_worm(surface, food, now):
         pygame.draw.circle(glow, (255, 236, 150, 8 + i * 9), (C, C),
                            C * (0.72 + 0.08 * pulse) * (1 - i / 11))
     surface.blit(glow, (cx - C, cy - C))
-    if CHRISTMAS:
+    if settings.christmas:
         draw_candy_cane(surface, cx, cy, now)
         return
     points = []
@@ -434,16 +429,18 @@ class Axolotl:
             result.append((px, py, nx, ny, radius * C, s))
         return result, total, taper
 
-    def draw(self, surface, shadow, progress, now, food):
-        spine, total, taper = self.spine(progress, now)
+    def draw(self, surface, shadow, areas, body, now, food):
+        spine, total, taper = body
 
         # Shadow
-        shadow.fill((0, 0, 0, 0))
+        for area in areas:
+            shadow.fill((0, 0, 0, 0), area)
         for x, y, _, _, radius, _ in spine:
             pygame.draw.circle(shadow, (0, 12, 44, 75), (x + C * 0.1, y + C * 0.2), radius)
         hx, hy = spine[0][:2]
         pygame.draw.circle(shadow, (0, 12, 44, 75), (hx + C * 0.1, hy + C * 0.2), C * 0.5)
-        surface.blit(shadow, (0, 0))
+        for area in areas:
+            surface.blit(shadow, area, area)
 
         # Tail fin
         for color, extra in ((self.skin["dark"], 3), (self.skin["fin"], 0)):
@@ -572,7 +569,7 @@ class Axolotl:
         for side in (-1, 1):
             pygame.draw.circle(surface, self.skin["dark"], at(0.44, side * 0.05), 2.5)
 
-        if CHRISTMAS:  # Santa hat, its tip trailing behind
+        if settings.christmas:  # Santa hat, its tip trailing behind
             tip = (-0.66, math.sin(now * 4) * 0.10)
             pygame.draw.polygon(surface, HAT_RED, [
                 at(-0.08, -0.30), at(-0.30, -0.25), at(tip[0], tip[1] - 0.04),
@@ -656,22 +653,26 @@ def draw_menu(options, choices, selected):
         draw_text(choices[name], font, TITLE_COLOR, (middle + 60, y))
     draw_text("Arrow keys to choose", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68))
     draw_text("Space to start", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68 + 34))
-    draw_text("F for full screen", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68 + 68))
+    if not WEB:
+        draw_text("F for full screen", font, WHITE, (middle, HUD_HEIGHT + BOARD * 0.68 + 68))
 
 
 # --- Game --------------------------------------------------------------------
 
 class Game:
+    title = "Axolotl"
     OPTIONS = {"Speed": list(START_SPEEDS), "Color": list(SKINS)}
 
     def __init__(self):
+        self.screen = screen
+        self.next_scene = None
         self.choices = {"Speed": "Medium", "Color": "Pink"}
         self.selected = 0
-        self.canvas = pygame.Surface((BOARD * SS, BOARD * SS)).convert()
+        self.canvas = pygame.Surface((BOARD * SS, BOARD * SS))
         self.shadow = pygame.Surface((BOARD * SS, BOARD * SS), pygame.SRCALPHA)
         self.axolotl = Axolotl()
         self.bubbles = []
-        self.snow = Snow(BOARD, BOARD + HUD_HEIGHT) if CHRISTMAS else None
+        self.snow = Snow(BOARD, BOARD + HUD_HEIGHT) if settings.christmas else None
         self.now = 0.0
         self.restart()
 
@@ -686,6 +687,7 @@ class Game:
         self.level_score = 0
         self.obstacles = get_level_obstacles(level)
         self.background = make_background(level, self.obstacles)
+        self.small_background = pygame.transform.smoothscale(self.background, (BOARD, BOARD))
         self.waiting = True
         self.shake = 0.0
         self.spawn()
@@ -760,8 +762,7 @@ class Game:
             if key == pygame.K_SPACE:
                 self.restart()
             elif key == pygame.K_q:
-                pygame.quit()
-                sys.exit()
+                self.next_scene = "Menu"
         elif self.waiting:
             if key == pygame.K_SPACE:
                 self.waiting = False
@@ -771,6 +772,13 @@ class Game:
             # Keys are ignored while respawning, so a late press from before the
             # crash can't steer the new life into a wall
             self.axolotl.turn(directions[key])
+
+    def handle_event(self, event):
+        if event.type == pygame.KEYDOWN:
+            self.handle_key(event.key)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if MENU_BUTTON.collidepoint(to_scene(event.pos, screen.get_size())):
+                self.next_scene = "Menu"
 
     def update(self, dt):
         self.now += dt
@@ -792,18 +800,32 @@ class Game:
         self.axolotl.update(dt)
 
     def draw(self):
-        self.canvas.blit(self.background, (0, 0))
+        # Flicker while respawning
+        body = None
+        if self.pause <= 0 or int(self.pause * 12) % 2 == 0:
+            body = self.axolotl.spine(min(1, self.progress), self.now)
+        circles = [(*to_pixels(food), C) for food in self.foods]
+        circles += [(bubble.x, bubble.y, 20) for bubble in self.bubbles]
+        if body:
+            circles += [(x, y, C) for x, y, *_ in body[0][::5]]
+            circles.append((*body[0][0][:2], C * 1.4))  # The head, with its gills
+        areas = areas_around(circles)
+
+        for area in areas:
+            self.canvas.blit(self.background, area, area)
         for food in self.foods:
             draw_worm(self.canvas, food, self.now)
-        # Flicker while respawning
-        if self.pause <= 0 or int(self.pause * 12) % 2 == 0:
+        if body:
             nearest = min(self.foods, key=lambda food: math.dist(food, self.axolotl.trail[0]))
-            self.axolotl.draw(self.canvas, self.shadow, min(1, self.progress),
-                              self.now, nearest)
+            self.axolotl.draw(self.canvas, self.shadow, areas, body, self.now, nearest)
         for bubble in self.bubbles:
             bubble.draw(self.canvas)
 
-        board = pygame.transform.smoothscale(self.canvas, (BOARD, BOARD))
+        board = self.small_background.copy()
+        for area in areas:
+            small = pygame.transform.smoothscale(self.canvas.subsurface(area),
+                                                 (area.width // SS, area.height // SS))
+            board.blit(small, (area.x // SS, area.y // SS))
         board.blit(LIGHT, (math.sin(self.now * 0.35) * 70 - 80, 0),
                    special_flags=pygame.BLEND_RGB_ADD)
         screen.fill((14, 28, 62))
@@ -813,47 +835,14 @@ class Game:
         if self.snow:
             self.snow.draw(screen)
         draw_hud(self.score, self.level, self.level_score, self.lives)
-        if CHRISTMAS:
+        if settings.christmas:
             draw_lights(screen, BOARD, self.now)
         if self.game_over:
             draw_panel("Game over", ACCENT,
                        [f"Final score {self.score}, level {self.level}, "
                         f"{self.choices['Speed'].lower()}",
-                        "Space to restart, Q to quit"])
+                        "Space to restart, Q for the menu"])
         elif self.in_menu:
             draw_menu(self.OPTIONS, self.choices, self.selected)
         elif self.waiting:
             draw_panel(f"Level {self.level}", TITLE_COLOR, ["Press Space to start"])
-        show_scene(window, screen)
-
-
-def main():
-    if FULLSCREEN:
-        set_fullscreen(True)
-    game = Game()
-    while True:
-        dt = min(clock.tick(FPS) / 1000, 0.05)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_f:
-                    set_fullscreen(not is_fullscreen())
-                elif event.key == pygame.K_ESCAPE:
-                    if is_fullscreen():
-                        set_fullscreen(False)
-                    else:
-                        pygame.quit()
-                        sys.exit()
-                else:
-                    game.handle_key(event.key)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if MENU_BUTTON.collidepoint(to_scene(event.pos, window.get_size(), WINDOW_SIZE)):
-                    back_to_menu(is_fullscreen())
-        game.update(dt)
-        game.draw()
-
-
-if __name__ == "__main__":
-    main()
