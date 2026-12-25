@@ -8,15 +8,17 @@ import pygame
 
 import shared
 from shared import (ASLEEP, HAPPY, INK, PAD_DARK, PRESENT_COLORS, SKINS, WHITE, Snow, draw_face,
-                    draw_lights, draw_pad, draw_present, make_sprite, mix)
+                    draw_flipper, draw_lights, draw_pad, draw_present, make_sprite, mix,
+                    show_scene, to_scene)
 
 pygame.init()
 
-WIDTH, HEIGHT = 720, 560
+WIDTH, HEIGHT = 1020, 560
 FPS = 60
 GAMES_DIR = Path(__file__).resolve().parent
 GAMES = {"Snake": GAMES_DIR / "snake" / "main.py",
-         "Minesweeper": GAMES_DIR / "minesweeper" / "main.py"}
+         "Minesweeper": GAMES_DIR / "minesweeper" / "main.py",
+         "Pinball": GAMES_DIR / "pinball" / "main.py"}
 
 ACCENT = (255, 120, 156)
 TITLE_COLOR = (255, 200, 215)
@@ -38,12 +40,26 @@ class Menu:
                       for i, name in enumerate(GAMES)}
         self.toggle = pygame.Rect(0, 0, 260, 42)
         self.toggle.center = (WIDTH // 2, 450)
+        self.screen = pygame.Surface((WIDTH, HEIGHT))
         self.set_christmas(shared.CHRISTMAS)
+        self.fullscreen = shared.FULLSCREEN
         self.open_window()
 
-    def open_window(self, flags=0):
-        self.screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
+    def open_window(self, hidden=False):
+        if hidden:
+            self.window = pygame.display.set_mode((WIDTH, HEIGHT), pygame.HIDDEN)
+        elif self.fullscreen:
+            self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+        else:
+            self.window = pygame.display.set_mode((WIDTH, HEIGHT))
         pygame.display.set_caption("Axolotl Games")
+
+    def set_fullscreen(self, enabled):
+        self.fullscreen = enabled
+        self.open_window()
+
+    def to_scene(self, pos):
+        return to_scene(pos, self.window.get_size(), (WIDTH, HEIGHT))
 
     def set_christmas(self, enabled):
         self.christmas = enabled
@@ -62,12 +78,14 @@ class Menu:
     def play(self, name):
         """Run a game as its own program, hiding the menu until it closes."""
         self.selected = name
-        command = [sys.executable, str(GAMES[name])]
+        command = [sys.executable, str(GAMES[name]), "--from-menu"]
         if self.christmas:
             command.append("--christmas")
+        if self.fullscreen:
+            command.append("--fullscreen")
         pygame.display.quit()
         pygame.display.init()
-        self.open_window(pygame.HIDDEN)
+        self.open_window(hidden=True)
         game = subprocess.Popen(command)
         while game.poll() is None:
             pygame.event.pump()  # Keeps the system from marking the menu as frozen
@@ -78,6 +96,7 @@ class Menu:
         pygame.event.clear()
 
     def handle_click(self, pos):
+        pos = self.to_scene(pos)
         if self.toggle.collidepoint(pos):
             self.set_christmas(not self.christmas)
         for name, card in self.cards.items():
@@ -88,14 +107,20 @@ class Menu:
     def handle_key(self, key):
         if key in (pygame.K_LEFT, pygame.K_RIGHT):
             names = list(GAMES)
-            self.selected = names[(names.index(self.selected) + 1) % len(names)]
+            step = 1 if key == pygame.K_RIGHT else -1
+            self.selected = names[(names.index(self.selected) + step) % len(names)]
         elif key == pygame.K_c:
             self.set_christmas(not self.christmas)
         elif key in (pygame.K_SPACE, pygame.K_RETURN):
             self.play(self.selected)
+        elif key == pygame.K_f:
+            self.set_fullscreen(not self.fullscreen)
         elif key == pygame.K_ESCAPE:
-            pygame.quit()
-            sys.exit()
+            if self.fullscreen:
+                self.set_fullscreen(False)
+            else:
+                pygame.quit()
+                sys.exit()
 
     def update(self, dt):
         self.now += dt
@@ -131,6 +156,25 @@ class Menu:
         z.set_alpha(int(255 * math.sin(phase * math.pi)))
         self.screen.blit(z, (card.centerx + 58 + phase * 12, card.top + 40 - phase * 24))
 
+    def draw_pinball_art(self, card):
+        """An axolotl above two flippers, which bat a pearl back and forth."""
+        face = self.faces[HAPPY]
+        self.screen.blit(face, face.get_rect(center=(card.centerx, card.top + 70)))
+        beat = self.now * 0.9
+        f = beat % 1
+        direction = 1 if int(beat) % 2 else -1  # Which way the pearl is flying
+        for side in (-1, 1):
+            # Each flipper swings up just as the pearl leaves it
+            raised = max(0.0, 1 - f * 4) if side == -direction else 0.0
+            angle = 0.45 - 0.9 * raised
+            pivot = (card.centerx + side * 92, card.top + 152)
+            tip = (pivot[0] - side * math.cos(angle) * 62, pivot[1] + math.sin(angle) * 62)
+            draw_flipper(self.screen, pivot, tip, 9)
+        x = card.centerx + direction * (f * 2 - 1) * 55
+        y = card.top + 148 - 4 * f * (1 - f) * 40
+        pygame.draw.circle(self.screen, (196, 160, 190), (x, y), 11)
+        pygame.draw.circle(self.screen, WHITE, (x - 2, y - 2), 7)
+
     def draw(self):
         self.screen.blit(self.background, (0, 0))
         self.draw_text("Axolotl Games", title_font, TITLE_COLOR, (WIDTH // 2, 86))
@@ -142,17 +186,20 @@ class Menu:
             self.draw_text(name, font, WHITE, (card.centerx, card.bottom - 36))
         self.draw_snake_art(self.cards["Snake"])
         self.draw_minesweeper_art(self.cards["Minesweeper"])
+        self.draw_pinball_art(self.cards["Pinball"])
 
         pygame.draw.rect(self.screen, ACCENT if self.christmas else CARD, self.toggle,
                          border_radius=21)
         self.draw_text(f"Christmas mode: {'on' if self.christmas else 'off'}", small_font,
                        INK if self.christmas else WHITE, self.toggle.center)
-        self.draw_text("Click a game, or use the arrow keys and Space.  C for Christmas mode",
-                       small_font, WHITE, (WIDTH // 2, 510))
+        self.draw_text("Click a game, or use the arrow keys and Space",
+                       small_font, WHITE, (WIDTH // 2, 502))
+        self.draw_text("C for Christmas mode, F for full screen",
+                       small_font, WHITE, (WIDTH // 2, 528))
         if self.christmas:
             self.snow.draw(self.screen)
             draw_lights(self.screen, WIDTH, self.now)
-        pygame.display.flip()
+        show_scene(self.window, self.screen)
 
 
 def main():
@@ -167,7 +214,7 @@ def main():
                 menu.handle_key(event.key)
             elif event.type == pygame.MOUSEMOTION:
                 for name, card in menu.cards.items():
-                    if card.collidepoint(event.pos):
+                    if card.collidepoint(menu.to_scene(event.pos)):
                         menu.selected = name
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 menu.handle_click(event.pos)

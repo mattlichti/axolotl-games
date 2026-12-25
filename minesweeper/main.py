@@ -9,14 +9,15 @@ import pygame
 from board import LOST, PLAYING, WON, Board
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
-from shared import (ASLEEP, AWAKE, CHRISTMAS, HAPPY, INK, PAD_DARK, PRESENT_COLORS, SKINS,
-                    WHITE, Snow, draw_face, draw_lights, draw_pad, draw_present, make_sprite,
-                    mix)
+from shared import (ASLEEP, AWAKE, CHRISTMAS, FULLSCREEN, HAPPY, INK, PAD_DARK, PRESENT_COLORS,
+                    SKINS, WHITE, Snow, back_to_menu, draw_face, draw_lights, draw_menu_button,
+                    draw_pad, draw_present, make_sprite, mix, show_scene, to_scene)
 
 pygame.init()
 
 FPS = 60
 HUD_HEIGHT = 104
+MENU_BUTTON = pygame.Rect(14, 70, 76, 26)
 
 # Columns, rows, axolotls, cell size in pixels
 LEVELS = {"Easy": (9, 9, 10, 60), "Medium": (16, 16, 40, 40), "Hard": (30, 16, 99, 36)}
@@ -133,7 +134,7 @@ class Sprites:
 class Game:
     def __init__(self):
         self.now = 0.0
-        self.fullscreen = False
+        self.fullscreen = FULLSCREEN
         self.buttons = {mood: make_sprite(60, SKINS[0]["dark"],
                                           lambda s, size: draw_face(s, size, SKINS[0], mood))
                         for mood in (ASLEEP, AWAKE, HAPPY)}
@@ -172,17 +173,8 @@ class Game:
         self.opened_at = {}  # When each cell's pad starts to shrink
         self.woken_at = {}  # When each axolotl wakes up, after a loss
 
-    # The scene is scaled to fit the window and centered in it
-    def view(self):
-        width, height = self.window.get_size()
-        scale = min(width / self.size[0], height / self.size[1])
-        rect = pygame.Rect(0, 0, round(self.size[0] * scale), round(self.size[1] * scale))
-        rect.center = (width // 2, height // 2)
-        return rect, scale
-
     def to_scene(self, pos):
-        rect, scale = self.view()
-        return (pos[0] - rect.x) / scale, (pos[1] - rect.y) / scale
+        return to_scene(pos, self.window.get_size(), self.size)
 
     def cell_at(self, point):
         x = math.floor(point[0] / self.cell)
@@ -200,6 +192,8 @@ class Game:
 
     def handle_click(self, pos, flagging):
         point = self.to_scene(pos)
+        if MENU_BUTTON.collidepoint(point):
+            back_to_menu(self.fullscreen)
         if self.face_rect.collidepoint(point):
             self.restart()
             return
@@ -297,6 +291,7 @@ class Game:
                        midright=(width - 20, 52))
         mood = {PLAYING: ASLEEP, WON: HAPPY, LOST: AWAKE}[self.board.state]
         self.screen.blit(self.buttons[mood], self.face_rect)
+        draw_menu_button(self.screen, MENU_BUTTON, small_font)
         for name, rect in self.tabs.items():
             chosen = name == self.level
             pygame.draw.rect(self.screen, ACCENT if chosen else TAB, rect, border_radius=13)
@@ -312,14 +307,7 @@ class Game:
         if self.snow:
             self.snow.draw(self.screen)
         self.draw_hud()
-
-        rect, _ = self.view()
-        frame = self.screen
-        if rect.size != self.size:
-            frame = pygame.transform.smoothscale(self.screen, rect.size)
-        self.window.fill((8, 16, 38))
-        self.window.blit(frame, rect)
-        pygame.display.flip()
+        show_scene(self.window, self.screen)
 
 
 def main():

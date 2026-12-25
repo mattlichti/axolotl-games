@@ -7,8 +7,8 @@ from pathlib import Path
 import pygame
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
-from shared import (CHRISTMAS, HAT_RED, PRESENT_COLORS, Snow, draw_lights, draw_present,
-                    make_sprite)
+from shared import (CHRISTMAS, FULLSCREEN, HAT_RED, PRESENT_COLORS, Snow, back_to_menu, draw_lights,
+                    draw_menu_button, draw_present, make_sprite, show_scene, to_scene)
 
 pygame.init()
 
@@ -18,6 +18,7 @@ GRID_SIZE = 20
 CELL_SIZE = 36
 BOARD = GRID_SIZE * CELL_SIZE
 HUD_HEIGHT = 56
+MENU_BUTTON = pygame.Rect(14, 13, 76, 28)
 SS = 2
 C = CELL_SIZE * SS
 FPS = 60
@@ -83,6 +84,7 @@ pygame.display.set_caption("Axolotl")
 clock = pygame.time.Clock()
 FONT_NAMES = "arialroundedmtbold,verdana,dejavusans"  # Falls back to pygame's own
 font = pygame.font.SysFont(FONT_NAMES, 24)
+small_font = pygame.font.SysFont(FONT_NAMES, 17)
 big_font = pygame.font.SysFont(FONT_NAMES, 76)
 
 
@@ -92,22 +94,10 @@ def set_fullscreen(enabled):
         window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
     else:
         window = pygame.display.set_mode(WINDOW_SIZE)
-    pygame.mouse.set_visible(not enabled)
 
 
 def is_fullscreen():
     return bool(window.get_flags() & pygame.FULLSCREEN)
-
-
-def present():
-    """Show the finished frame, scaled to fit and centered in the window."""
-    width, height = window.get_size()
-    scale = min(width / WINDOW_SIZE[0], height / WINDOW_SIZE[1])
-    size = (round(WINDOW_SIZE[0] * scale), round(WINDOW_SIZE[1] * scale))
-    frame = screen if size == WINDOW_SIZE else pygame.transform.smoothscale(screen, size)
-    window.fill((8, 16, 38))
-    window.blit(frame, frame.get_rect(center=(width // 2, height // 2)))
-    pygame.display.flip()
 
 
 def get_level_obstacles(level):
@@ -623,8 +613,9 @@ HEART_EMPTY = make_heart((52, 74, 108))
 def draw_hud(score, level, level_score, lives):
     pygame.draw.rect(screen, (14, 28, 62), (0, 0, BOARD, HUD_HEIGHT))
     middle = HUD_HEIGHT // 2
+    draw_menu_button(screen, MENU_BUTTON, small_font)
     label = font.render(f"Score  {score}", True, WHITE)
-    screen.blit(label, label.get_rect(midleft=(18, middle)))
+    screen.blit(label, label.get_rect(midleft=(MENU_BUTTON.right + 18, middle)))
     for i in range(START_LIVES):
         heart = HEART if i < lives else HEART_EMPTY
         screen.blit(heart, heart.get_rect(center=(BOARD // 2 + (i - 1) * 36, middle)))
@@ -833,10 +824,12 @@ class Game:
             draw_menu(self.OPTIONS, self.choices, self.selected)
         elif self.waiting:
             draw_panel(f"Level {self.level}", TITLE_COLOR, ["Press Space to start"])
-        present()
+        show_scene(window, screen)
 
 
 def main():
+    if FULLSCREEN:
+        set_fullscreen(True)
     game = Game()
     while True:
         dt = min(clock.tick(FPS) / 1000, 0.05)
@@ -855,6 +848,9 @@ def main():
                         sys.exit()
                 else:
                     game.handle_key(event.key)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if MENU_BUTTON.collidepoint(to_scene(event.pos, window.get_size(), WINDOW_SIZE)):
+                    back_to_menu(is_fullscreen())
         game.update(dt)
         game.draw()
 
