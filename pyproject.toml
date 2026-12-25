@@ -1,0 +1,10 @@
+[project]
+name = "axolotl-games"
+version = "0.1.0"
+description = "Small axolotl-themed arcade games made with pygame"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["pygame>=2.6.1"]
+
+[dependency-groups]
+dev = ["pytest>=8.0.0"]
